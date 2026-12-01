@@ -722,7 +722,7 @@ remote machine's panel refreshes on the 15 s / 60 s timer only.
   and its recovery path is printed. This handles command errors, not process
   crashes, `SIGKILL` or power loss.
 - **Vendored files:** `app/mods/agent-usage-tabs/main.js` and
-  `app/layouts/agent-usage.json` are adapted from herdr-app 0.1.12's shipped
+  `app/layouts/agent-usage.json` are adapted from herdr-app 0.1.18's shipped
   `tabs` mod and `main` layout (the layout JSON cannot hold a comment; its
   `cloned_from` records the source). To re-sync after a herdr-app update, diff
   them against the shipped `mods/tabs/main.js` and `layouts/main.json` in the

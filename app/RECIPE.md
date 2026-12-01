@@ -57,7 +57,7 @@ panel. The preview uses synthetic account data.
 
 ## Built from
 
-- `layouts/agent-usage.json`: a clone of the shipped `main` layout (0.1.12,
+- `layouts/agent-usage.json`: a clone of the shipped `main` layout (0.1.18,
   recorded in `cloned_from`). Two changes: the `tabs` block uses the
   `agent-usage-tabs` mod, and the `panel-body` stack gets a third child
   `{ "id": "usage", "type": "block", "content": { "mod": "agent-usage" } }`.
@@ -115,7 +115,7 @@ panel. The preview uses synthetic account data.
   Without `machine`, a Windows panel says so instead of running anything.
   Only that machine's panes go into `--panes`, and `watchFolder` is skipped
   (it sees this computer only), so the panel refreshes on its timers.
-- **The layout is a clone of `main` 0.1.12.** After a Herdr update, diff it
+- **The layout is a clone of `main` 0.1.18.** After a Herdr update, diff it
   and `mods/agent-usage-tabs/main.js` against the shipped `layouts/main.json`
   and `mods/tabs/main.js`, then re-apply only the additions listed in Built
   from.

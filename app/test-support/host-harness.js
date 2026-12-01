@@ -308,9 +308,11 @@ function kitModule() {
 }
 
 function baseModule() {
-  return synthetic("gpui-base", ["v_flex", "h_flex"], function () {
+  return synthetic("gpui-base", ["v_flex", "h_flex", "ScrollHandle"], function () {
     this.setExport("v_flex", chain);
     this.setExport("h_flex", chain);
+    // The tab bar keeps its active tab in view; the tests have no scroll area.
+    this.setExport("ScrollHandle", { new: () => ({ scroll_to_item() {} }) });
   });
 }
 
