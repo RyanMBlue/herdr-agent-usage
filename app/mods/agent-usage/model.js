@@ -23,6 +23,28 @@ export const AGENT_IDS = { antigravity: "agy", "cursor-agent": "cursor" };
 // Bar colours by the report's colour band.
 export const bandColors = (t) => ({ high: t.ansi2, mid: t.ansi3, low: t.ansi1 });
 
+// Windows whose duration tag does not tell them apart, by family and slot.
+// Antigravity has two weekly allotments and usagebar reports them in a fixed
+// slot order (docs/antigravity-contract.md): primary is the native Gemini
+// models, secondary the third-party models routed through it. Both are "7d".
+const SLOT_NAMES = {
+  agy: {
+    primary: { tag: "gem", hint: "Gemini weekly" },
+    secondary: { tag: "3p", hint: "third-party weekly" },
+  },
+};
+const slotName = (p, w) => {
+  const slots = SLOT_NAMES[p?.family];
+  return slots && Object.prototype.hasOwnProperty.call(slots, w?.slot) ? slots[w.slot] : null;
+};
+
+// The tag drawn for a window: the report's duration tag, or the slot's own
+// short name where one is listed above.
+export const windowTag = (p, w) => slotName(p, w)?.tag ?? w.tag;
+
+// What that short name stands for, shown on hover; null for a plain duration tag.
+export const windowHint = (p, w) => slotName(p, w)?.hint ?? null;
+
 // A bar's fill as a width; the report's fraction is clamped to 0-100%.
 export const fillWidth = (w) => `${Math.round(Math.max(0, Math.min(1, w.barFill)) * 1000) / 10}%`;
 

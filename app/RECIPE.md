@@ -23,7 +23,9 @@ panel. The preview uses synthetic account data.
   - Per provider: a heading (icon 16, name 13 semibold, `2 accounts` when
     grouped), then per account a line with the profile name, plan (`muted`)
     and email or home path (11, `dim`, right-aligned).
-  - Per window, a 22px row: tag (`5h`, mono 11.5), a 6px bar, `62% left`
+  - Per window, a 22px row: tag (`5h`, mono 11.5; Antigravity's two weekly
+    allotments read `gem` and `3p` instead of `7d` twice, with `Gemini weekly`
+    / `third-party weekly` on hover), a 6px bar, `62% left`
     (or `used`), reset (`2h 14m`, `dim`). Bars are green ≥50% left, yellow
     ≥20%, red below (`ansi2` / `ansi3` / `ansi1`), track at 15% of the same
     colour. A `⚠ empty in ~38m` line sits under a window that will run out

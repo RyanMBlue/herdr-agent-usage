@@ -9,7 +9,7 @@ import {
   FAMILIES, OPEN_COMMAND, bandColors, fillWidth, emptyTitle, clock, tilde, sourceText, ago, openPanes,
   groupAccounts, groupName, accountTitle, hint, percentWord, shareLine, noDataText, metaText, calloutParts,
   compactName, compactPlaceholder, lowCacheText, emptyStateTitle, footerText, errorText, toastNotifications,
-  usagePaths, usagebarExec, remoteHomeExec, unsupportedText,
+  windowTag, windowHint, usagePaths, usagebarExec, remoteHomeExec, unsupportedText,
 } from "./model.js";
 
 const HOME = "/home/user-1";
@@ -269,4 +269,24 @@ test("a Windows window needs a machine; other setups do not", () => {
 
 test("remoteHomeExec asks the machine for its home", () => {
   assert.deepEqual(remoteHomeExec("dev-box").options, { on: "dev-box" });
+});
+
+// Antigravity's two weekly allotments both carry the tag "7d"; the slot names them.
+test("windowTag names Antigravity's weekly slots and leaves every other tag alone", () => {
+  const agy = row({ providerId: "agy", family: "agy" });
+  assert.equal(windowTag(agy, { slot: "primary", tag: "7d" }), "gem");
+  assert.equal(windowTag(agy, { slot: "secondary", tag: "7d" }), "3p");
+  assert.equal(windowTag(agy, { slot: "tertiary", tag: "7d" }), "7d");
+  assert.equal(windowTag(agy, { slot: "toString", tag: "7d" }), "7d");
+  assert.equal(windowTag(agy, { tag: "7d" }), "7d");
+  assert.equal(windowTag(row(), { slot: "primary", tag: "5h" }), "5h");
+  assert.equal(windowTag(row({ providerId: "codex", family: "codex" }), { slot: "secondary", tag: "7d" }), "7d");
+});
+
+test("windowHint spells out a named slot and is null for a plain duration tag", () => {
+  const agy = row({ providerId: "agy", family: "agy" });
+  assert.equal(windowHint(agy, { slot: "primary", tag: "7d" }), "Gemini weekly");
+  assert.equal(windowHint(agy, { slot: "secondary", tag: "7d" }), "third-party weekly");
+  assert.equal(windowHint(agy, { slot: "tertiary", tag: "7d" }), null);
+  assert.equal(windowHint(row(), { slot: "primary", tag: "5h" }), null);
 });
