@@ -42,17 +42,70 @@ export function ago(ms, now) {
 }
 
 // The open agent panes, in the shape `--panes` takes. `agents` and `panes`
-// are herdr-app's agents() and panes() lists.
-export function openPanes(agents, panes) {
+// are herdr-app's agents() and panes() lists. With `spaces` (herdr-app's
+// spaces()), only the panes on `machine` are listed (null: this computer):
+// usagebar reads one machine's files, so another machine's panes mean nothing
+// to it. Ids of a remote machine carry a "<machine>/" prefix that the machine
+// itself does not use, so it is dropped.
+export function openPanes(agents, panes, spaces, machine) {
   const byPane = new Map(panes.map((p) => [p.pane, p]));
-  return agents.map((a) => {
+  const here = machine || null;
+  const machineOf = new Map((spaces ?? []).map((s) => [s.id, s.machine || null]));
+  const prefix = here ? `${here}/` : "";
+  return agents.filter((a) => !spaces || (machineOf.get(a.space) ?? null) === here).map((a) => {
     const key = a.program?.key ?? a.app ?? "";
     // The pane share names a pane by its tab (or space and tab number when
     // the tab is unnamed); usagebar adds the short terminal address only to
     // tell two panes of one tab apart.
     const label = /^\d+$/.test(a.tab_name ?? "") ? `${a.space_name} ${a.tab_name}` : a.tab_name || a.space_name;
-    return { paneId: a.address, agent: AGENT_IDS[key] ?? key, label, cwd: byPane.get(a.pane)?.cwd ?? null };
+    const address = prefix && String(a.address).startsWith(prefix) ? String(a.address).slice(prefix.length) : a.address;
+    return { paneId: address, agent: AGENT_IDS[key] ?? key, label, cwd: byPane.get(a.pane)?.cwd ?? null };
   }).filter((p) => p.agent);
+}
+
+// Where usagebar and its config live. local.json (written by the installer)
+// may set `binary`, `configDir` and `machine`. `machine` names the herdr
+// machine the agents run on (a space's `machine`), for a window whose own
+// computer has no usagebar: Windows, or any desktop that only attaches to a
+// remote core. Without it the paths are under this computer's home; with it
+// they default to "~/..." and are expanded on that machine.
+export function usagePaths(local, homeDir) {
+  const machine = local?.machine || null;
+  const base = machine ? "~" : homeDir;
+  return { binary: `${base}/.local/bin/usagebar`, configDir: `${base}/.config/agent-usage`, ...local, machine };
+}
+
+// Run by /bin/sh on the machine: $1 is the config dir, $2 the binary, the
+// rest usagebar's arguments. A leading "~/" becomes that machine's home.
+const REMOTE_SCRIPT = [
+  'expand() { case "$1" in "~/"*) printf "%s" "$HOME/${1#??}" ;; *) printf "%s" "$1" ;; esac; }',
+  'config=$(expand "$1"); binary=$(expand "$2"); shift 2',
+  'HERDR_PLUGIN_CONFIG_DIR="$config" exec "$binary" "$@"',
+].join("\n");
+
+// One usagebar run as herdr-app exec() arguments. Here it is started through
+// env, which sets the config dir. On another machine herdr-core starts it
+// there; every value travels as its own argument, so nothing needs quoting.
+export function usagebarExec(paths, args) {
+  if (!paths.machine) {
+    return { command: "/usr/bin/env", args: [`HERDR_PLUGIN_CONFIG_DIR=${paths.configDir}`, paths.binary, ...args] };
+  }
+  return {
+    command: "/bin/sh",
+    args: ["-c", REMOTE_SCRIPT, "usagebar", paths.configDir, paths.binary, ...args],
+    options: { on: paths.machine },
+  };
+}
+
+// The command that prints a machine's home folder, to shorten its paths to "~".
+export const remoteHomeExec = (machine) => ({ command: "/bin/sh", args: ["-c", 'printf "%s" "$HOME"'], options: { on: machine } });
+
+// usagebar has no Windows build: a Windows window can only show a machine's
+// usage. Null when the setup can work.
+export function unsupportedText(platform, machine) {
+  return platform === "windows" && !machine
+    ? 'usagebar does not run on Windows: set "machine" in mods/agent-usage/local.json to the machine your agents run on (scripts/herdr-app-install.ps1 does)'
+    : null;
 }
 
 // Entries shown as rows (a second dir signed into an account already
@@ -140,11 +193,13 @@ export function footerText(updatedAt, busy, everyMs) {
   return updatedAt ? `Updated ${clock(updatedAt)} · every ${everyMs / 1000}s` : busy ? "Loading…" : "";
 }
 
-// A failed usagebar run as a one-line message.
-export function errorText(message, binary, homeDir) {
-  return String(message).includes("No such file")
-    ? `usagebar not found at ${tilde(binary, homeDir)}: run scripts/herdr-app-install.sh`
-    : String(message);
+// A failed usagebar run as a one-line message. A missing binary reads
+// "No such file" from env and "not found" from a machine's sh.
+export function errorText(message, binary, homeDir, machine) {
+  if (!/No such file|not found/.test(String(message))) return String(message);
+  return machine
+    ? `usagebar not found at ${tilde(binary, homeDir)} on ${machine}: run scripts/herdr-app-install.sh install-host there`
+    : `usagebar not found at ${tilde(binary, homeDir)}: run scripts/herdr-app-install.sh`;
 }
 
 // The toasts of `notify --json` as herdr-app notify() arguments. `report` is

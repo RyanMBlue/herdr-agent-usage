@@ -12,11 +12,11 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, home, appHome, readTextFile, watchFolder, agents, panes, layout, theme, settings } from "herdr";
+import { exec, home, appHome, readTextFile, watchFolder, agents, panes, spaces, window, layout, theme, settings } from "herdr";
 import {
   FAMILIES, bandColors, fillWidth, openPanes, groupAccounts, groupName, accountTitle, hint, percentWord,
   shareLine, noDataText, metaText, calloutParts, compactName, compactPlaceholder, lowCacheText, emptyStateTitle,
-  footerText, errorText,
+  footerText, errorText, usagePaths, usagebarExec, remoteHomeExec, unsupportedText,
 } from "./model.js";
 
 const VISIBLE_MS = 15000;
@@ -53,12 +53,21 @@ export default class AgentUsage extends View {
     this.watching = new Set(); this.watchedFiles = new Map(); this.fingerprints = new Map();
     this.lastWatchRefresh = 0; this.watchTrailing = false; this.watchDeadline = 0;
     this.generation = 0; this.rerun = false; this.tick = 0;
-    this.paths = { binary: `${home()}/.local/bin/usagebar`, configDir: `${home()}/.config/agent-usage` };
+    this.paths = usagePaths({}, home());
+    // The home folder of the machine usagebar runs on: its paths show as "~".
+    this.homeDir = home();
     cx.spawn(async (cx) => {
       try {
         const local = JSON.parse((await readTextFile(`${appHome()}/mods/agent-usage/local.json`)) ?? "{}");
-        this.paths = { ...this.paths, ...local };
+        this.paths = usagePaths(local, home());
       } catch { /* defaults */ }
+      if (this.paths.machine) {
+        try {
+          const call = remoteHomeExec(this.paths.machine);
+          const r = await exec(call.command, call.args, call.options);
+          if (r.code === 0 && r.stdout) this.homeDir = r.stdout;
+        } catch { /* paths stay unshortened */ }
+      }
       this.refresh(cx);
     });
     cx.timer.every(VISIBLE_MS, (cx) => {
@@ -71,17 +80,20 @@ export default class AgentUsage extends View {
   }
 
   usagebar(args) {
-    return exec("/usr/bin/env", [`HERDR_PLUGIN_CONFIG_DIR=${this.paths.configDir}`, this.paths.binary, ...args]);
+    const call = usagebarExec(this.paths, args);
+    return call.options ? exec(call.command, call.args, call.options) : exec(call.command, call.args);
   }
 
   // A filter change invalidates a collect. A slow same-selection refresh still
   // publishes, then the single queued rerun runs from finally.
   refresh(cx) {
     const token = this.generation;
+    const unsupported = unsupportedText(window()?.platform, this.paths.machine);
+    if (unsupported) { this.error = unsupported; cx.notify(); return; }
     if (this.busy) { this.rerun = true; return; }
     this.busy = true; this.rerun = false;
     const wantAll = this.all;
-    const panesArg = JSON.stringify(openPanes(agents(), panes()));
+    const panesArg = JSON.stringify(openPanes(agents(), panes(), spaces(), this.paths.machine));
     cx.spawn(async (cx) => {
       let stale = () => token !== this.generation || wantAll !== this.all;
       try {
@@ -94,7 +106,7 @@ export default class AgentUsage extends View {
         this.watch(report, cx);
       } catch (e) {
         if (stale()) return;
-        this.error = errorText(e?.message ?? e, this.paths.binary, home());
+        this.error = errorText(e?.message ?? e, this.paths.binary, this.homeDir, this.paths.machine);
       } finally {
         this.busy = false;
         if (this.rerun) this.refresh(cx);
@@ -131,6 +143,8 @@ export default class AgentUsage extends View {
   // Parent folders of exact cache files, plus Codex sessions trees.
   // A folder that can't be watched just leaves the timer in charge.
   watch(report, cx) {
+    // watchFolder sees this computer only; a machine's files wait for the timer.
+    if (this.paths.machine) return;
     const files = Array.isArray(report?.watchFiles) ? report.watchFiles : [];
     const dirs = Array.isArray(report?.watchDirs) ? report.watchDirs : [];
     const parents = new Set();
@@ -250,7 +264,7 @@ export default class AgentUsage extends View {
       .when(!grouped && Boolean(first.planType), (el) => el.child(div().text_color(t.muted).child(`· ${first.planType}`)))
       .child(div().flex_1())
       .child(div().text_size(grouped ? 12 : 11).text_color(t.dim).max_w(240).truncate()
-        .child(grouped ? `${g.members.length} accounts` : hint(first, home())));
+        .child(grouped ? `${g.members.length} accounts` : hint(first, this.homeDir)));
     return v_flex().id(`group-${index}`).px(14).pt(6).pb(10).when(index > 0, (el) => el.border_t(1).border_color(t.border))
       .child(heading)
       .children(g.members.map((p) => this.account(p, grouped, t, now)));
@@ -266,7 +280,7 @@ export default class AgentUsage extends View {
         .child(div().font_medium().child(accountTitle(p)))
         .when(Boolean(p.planType), (el) => el.child(div().text_color(t.muted).child(`· ${p.planType}`)))
         .child(div().flex_1())
-        .child(div().text_size(11).text_color(t.dim).max_w(240).truncate().child(hint(p, home()))));
+        .child(div().text_size(11).text_color(t.dim).max_w(240).truncate().child(hint(p, this.homeDir))));
     }
     for (const w of p.windows) {
       const band = bands[w.band] ?? t.muted;
@@ -288,13 +302,13 @@ export default class AgentUsage extends View {
         .child(div().flex_1().min_w(0).text_color(t.muted).child(share.text)));
     }
     if (p.status === "no-data") {
-      rows.push(div().py(3).text_size(12).text_color(t.dim).child(noDataText(p, home())));
+      rows.push(div().py(3).text_size(12).text_color(t.dim).child(noDataText(p, this.homeDir)));
       return v_flex().pl(25).when(grouped, (el) => el.pt(4)).children(rows);
     }
     // The boxed callout is for something the user must fix (a login).
     if (p.status === "needs-login" && p.note) rows.push(this.callout(p.note, t));
     else if (p.note && !stale) rows.push(div().py(2).text_size(11.5).text_color(t.dim).child(p.note));
-    rows.push(div().py(2).text_size(11).text_color(stale ? t.ansi3 : t.dim).child(metaText(p, now, home())));
+    rows.push(div().py(2).text_size(11).text_color(stale ? t.ansi3 : t.dim).child(metaText(p, now, this.homeDir)));
     return v_flex().pl(25).when(grouped, (el) => el.pt(4)).children(rows);
   }
 

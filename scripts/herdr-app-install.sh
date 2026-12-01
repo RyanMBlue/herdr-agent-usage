@@ -5,6 +5,13 @@
 #   scripts/herdr-app-install.sh install     build usagebar, copy the mods and the layout
 #   scripts/herdr-app-install.sh uninstall   remove exactly what install recorded
 #   scripts/herdr-app-install.sh status      show what is installed where
+#   scripts/herdr-app-install.sh install-host  usagebar and its config only, no mods
+#
+# install-host is for the machine the agents run on when the herdr-app window
+# is on another computer (a Windows desktop, or any desktop attached to this
+# machine's core). That window gets the mods from scripts/herdr-app-install.ps1
+# (Windows) or `install` (macOS, Linux) with "machine" set in local.json, and
+# runs this machine's usagebar through herdr-core. No herdr-app is needed here.
 #
 # It only ever writes agent-usage* names under the herdr-app home, refuses to
 # install over anything it did not install itself (a shipped mod, a personal
@@ -147,12 +154,20 @@ preflight() {
   [[ $clash -eq 0 ]] || die "name clash, nothing was changed"
 }
 
+# With any argument, a machine without Go falls back to this checkout's
+# released binary (checksum-verified by ensure-binary.sh) instead of failing.
 stage_binary() {
   local output
   stage_target "$bin"
   mkdir -p "$(dirname "$bin")"
   output="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin").tmp.$$"
-  bash "$repo/bin/ensure-binary.sh" --build "$output" >/dev/null
+  if [[ $# -gt 0 ]] && ! command -v go >/dev/null 2>&1; then
+    say "no Go toolchain: using the released binary of this checkout's version"
+    bash "$repo/bin/ensure-binary.sh" --in-tree >/dev/null
+    cp "$repo/bin/usagebar" "$output"
+  else
+    bash "$repo/bin/ensure-binary.sh" --build "$output" >/dev/null
+  fi
   chmod 0755 "$bin.tmp.$$"
   echo "$bin" >> "$manifest.new"
 }
@@ -287,6 +302,40 @@ cmd_install() {
   say "back to stock: herdr-app do layout.switch '{\"name\":\"main\"}'"
 }
 
+# The binary and its config, for a machine whose usagebar another computer's
+# herdr-app window runs. App files recorded by an earlier `install` stay recorded.
+cmd_install_host() {
+  if [[ ( -e "$bin" || -L "$bin" ) ]] && ! recorded "$bin"; then
+    die "$bin exists and was not installed by this script (set AGENT_USAGE_BIN); nothing was changed"
+  fi
+  mkdir -p "$config_dir"
+  rm -f "$manifest.new"
+  targets=()
+  staged=()
+  backups=()
+  states=()
+  target_count=0
+  set -E
+  trap install_failed ERR
+  : > "$manifest.new"
+  seed_config
+  stage_binary released-fallback
+  publish_staged
+  HERDR_PLUGIN_CONFIG_DIR="$config_dir" "$bin" collect --format v1 --all --panes '[]' >/dev/null
+  if [[ -f "$manifest" ]]; then
+    grep -vxF "$bin" "$manifest" >> "$manifest.new" || true
+  fi
+  mv -f "$manifest.new" "$manifest"
+  trap - ERR
+  set +E
+  discard_backups
+  say "installed usagebar for a remote herdr-app window:"
+  say "  binary: $bin"
+  say "  config: $config_dir/config.toml"
+  say "on the computer with the window, set \"machine\" to this machine's herdr name"
+  say "(Windows: scripts\\herdr-app-install.ps1 install -Machine <name>)"
+}
+
 cmd_uninstall() {
   [[ -f "$manifest" ]] || die "nothing recorded in $manifest"
   leave_layout
@@ -303,7 +352,8 @@ cmd_status() {
 
 case "${1:-}" in
   install) cmd_install ;;
+  install-host) cmd_install_host ;;
   uninstall) cmd_uninstall ;;
   status) cmd_status ;;
-  *) echo "usage: $0 install|uninstall|status" >&2; exit 2 ;;
+  *) echo "usage: $0 install|install-host|uninstall|status" >&2; exit 2 ;;
 esac

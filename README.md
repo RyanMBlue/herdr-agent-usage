@@ -680,6 +680,34 @@ herdr-app do layout.switch '{"name":"main"}'   # back to the stock layout
 scripts/herdr-app-install.sh uninstall   # remove exactly what install added
 ```
 
+**Window on another computer (Windows, or a desktop attached to a remote
+machine).** `usagebar` reads the files the agents keep on the machine they run
+on, and it has no Windows build. When the herdr-app window is on a different
+computer from the agents, install `usagebar` on the agents' machine and point
+the mods at it; they run it there through herdr-core (`exec(..., { on })`).
+
+```sh
+# on the machine the agents run on (macOS or Linux); no herdr-app needed there
+scripts/herdr-app-install.sh install-host
+```
+
+```powershell
+# on the Windows computer with the window; <name> is the machine's name in
+# Settings > Machines (`hc machine ls`)
+powershell -ExecutionPolicy Bypass -File scripts\herdr-app-install.ps1 install -Machine <name>
+herdr-app do layout.switch --name agent-usage
+```
+
+`install-host` builds `usagebar` (or, without Go, downloads this checkout's
+released binary and verifies its checksum) and seeds the config; nothing is
+built or installed as a program on the Windows side. The script writes
+`"machine": "<name>"` into `mods/agent-usage/local.json`; on macOS or Linux,
+add that key by hand after `install` for the same effect. `binary` and
+`configDir` then name paths on that machine and default to
+`~/.local/bin/usagebar` and `~/.config/agent-usage`. Only that machine's panes
+count as open panes. File watches are local to the window's computer, so a
+remote machine's panel refreshes on the 15 s / 60 s timer only.
+
 - **What it adds** to `~/.config/herdr-app`: `mods/agent-usage` (the panel),
   `mods/agent-usage-tabs` (a clone of the shipped `tabs` mod with a Usage
   button), and `layouts/agent-usage.json` (a clone of `main` whose

@@ -1,10 +1,15 @@
 // Run with: node --test "app/**/*.test.js"  (Node 22.12+). Fake data only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   FAMILIES, OPEN_COMMAND, bandColors, fillWidth, emptyTitle, clock, tilde, sourceText, ago, openPanes,
   groupAccounts, groupName, accountTitle, hint, percentWord, shareLine, noDataText, metaText, calloutParts,
   compactName, compactPlaceholder, lowCacheText, emptyStateTitle, footerText, errorText, toastNotifications,
+  usagePaths, usagebarExec, remoteHomeExec, unsupportedText,
 } from "./model.js";
 
 const HOME = "/home/user-1";
@@ -190,4 +195,78 @@ test("toastNotifications maps toasts to notify arguments with the family icon", 
   assert.equal(out[1].icon, undefined);
   assert.equal(toastNotifications(toasts, report, "custom.open")[0].action.name, "custom.open");
   assert.deepEqual(toastNotifications(undefined, report), []);
+});
+
+// A window on another computer (Windows, or any desktop attached to a remote
+// core) runs usagebar on the machine the agents live on.
+test("usagePaths defaults to this computer's home, or to ~ on a named machine", () => {
+  assert.deepEqual(usagePaths({}, "/home/u"), {
+    binary: "/home/u/.local/bin/usagebar", configDir: "/home/u/.config/agent-usage", machine: null,
+  });
+  assert.deepEqual(usagePaths({ machine: "dev-box" }, "C:\\Users\\u"), {
+    binary: "~/.local/bin/usagebar", configDir: "~/.config/agent-usage", machine: "dev-box",
+  });
+  const custom = usagePaths({ machine: "dev-box", binary: "/opt/usagebar", openCommand: "x.open" }, "C:\\Users\\u");
+  assert.equal(custom.binary, "/opt/usagebar");
+  assert.equal(custom.openCommand, "x.open");
+});
+
+test("usagebarExec keeps the env form here and targets the machine when one is named", () => {
+  const local = usagebarExec(usagePaths({}, "/home/u"), ["collect", "--format", "v1"]);
+  assert.deepEqual(local, {
+    command: "/usr/bin/env",
+    args: ["HERDR_PLUGIN_CONFIG_DIR=/home/u/.config/agent-usage", "/home/u/.local/bin/usagebar", "collect", "--format", "v1"],
+  });
+  const remote = usagebarExec(usagePaths({ machine: "dev-box" }, "C:\\Users\\u"), ["notify", "--json", "--panes", '[{"a":"it\'s"}]']);
+  assert.equal(remote.command, "/bin/sh");
+  assert.deepEqual(remote.options, { on: "dev-box" });
+  assert.deepEqual(remote.args.slice(2), ["usagebar", "~/.config/agent-usage", "~/.local/bin/usagebar", "notify", "--json", "--panes", '[{"a":"it\'s"}]']);
+});
+
+test("the machine-side script expands ~, sets the config dir and passes arguments through untouched", { skip: process.platform === "win32" }, () => {
+  const fakeHome = mkdtempSync(join(tmpdir(), "agent-usage-home-"));
+  try {
+    mkdirSync(join(fakeHome, ".local", "bin"), { recursive: true });
+    const binary = join(fakeHome, ".local", "bin", "usagebar");
+    writeFileSync(binary, '#!/bin/sh\nprintf "%s\\n" "$HERDR_PLUGIN_CONFIG_DIR" "$#" "$@"\n', { mode: 0o755 });
+    const panes = '[{"label":"it\'s a $HOME \\"tab\\"","cwd":"/w x"}]';
+    const call = usagebarExec(usagePaths({ machine: "dev-box" }, "C:\\Users\\u"), ["collect", "--panes", panes]);
+    const out = execFileSync(call.command, call.args, { env: { HOME: fakeHome, PATH: process.env.PATH }, encoding: "utf8" });
+    assert.deepEqual(out.split("\n").slice(0, 5), [`${fakeHome}/.config/agent-usage`, "3", "collect", "--panes", panes]);
+
+    const absolute = usagebarExec(usagePaths({ machine: "dev-box", binary, configDir: "/etc/agent usage" }, ""), ["status"]);
+    const out2 = execFileSync(absolute.command, absolute.args, { env: { HOME: "/nowhere", PATH: process.env.PATH }, encoding: "utf8" });
+    assert.deepEqual(out2.split("\n").slice(0, 3), ["/etc/agent usage", "1", "status"]);
+
+    const missing = usagebarExec(usagePaths({ machine: "dev-box", binary: "~/nope/usagebar" }, ""), ["status"]);
+    const failed = spawnSync(missing.command, missing.args, { env: { HOME: fakeHome, PATH: process.env.PATH }, encoding: "utf8" });
+    assert.notEqual(failed.status, 0);
+    assert.match(errorText(failed.stderr, "~/nope/usagebar", fakeHome, "dev-box"), /^usagebar not found at ~\/nope\/usagebar on dev-box: run scripts\/herdr-app-install\.sh install-host there$/);
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test("openPanes lists only the panes of the machine usagebar runs on", () => {
+  const spaces = [{ id: "s1", machine: null }, { id: "dev-box/s2", machine: "dev-box" }];
+  const agents = [
+    { address: "t1", pane: "p1", space: "s1", space_name: "here", tab_name: "1", program: { key: "claude" } },
+    { address: "dev-box/t2", pane: "dev-box/p2", space: "dev-box/s2", space_name: "api", tab_name: "fix", program: { key: "codex" } },
+  ];
+  const panes = [{ pane: "p1", cwd: "C:\\work" }, { pane: "dev-box/p2", cwd: "/home/u/api" }];
+  assert.deepEqual(openPanes(agents, panes, spaces, "dev-box"), [{ paneId: "t2", agent: "codex", label: "fix", cwd: "/home/u/api" }]);
+  assert.deepEqual(openPanes(agents, panes, spaces, null), [{ paneId: "t1", agent: "claude", label: "here 1", cwd: "C:\\work" }]);
+  // Without spaces (an older caller) nothing is filtered.
+  assert.equal(openPanes(agents, panes).length, 2);
+});
+
+test("a Windows window needs a machine; other setups do not", () => {
+  assert.match(unsupportedText("windows", null), /set "machine" in mods\/agent-usage\/local\.json/);
+  assert.equal(unsupportedText("windows", "dev-box"), null);
+  assert.equal(unsupportedText("linux", null), null);
+  assert.equal(unsupportedText(undefined, null), null);
+});
+
+test("remoteHomeExec asks the machine for its home", () => {
+  assert.deepEqual(remoteHomeExec("dev-box").options, { on: "dev-box" });
 });

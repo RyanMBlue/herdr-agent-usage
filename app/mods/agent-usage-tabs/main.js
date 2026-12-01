@@ -2,7 +2,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, exec, home, appHome, readTextFile, notify, agents } from "herdr";
 // model.js is a link to ../agent-usage/model.js: herdr-app only loads modules inside the mod's own folder, and the installer copies the link as a real file.
-import { openPanes, toastNotifications } from "./model.js";
+import { openPanes, toastNotifications, usagePaths, usagebarExec, unsupportedText } from "./model.js";
 
 // Agent Usage: this clone of the shipped `tabs` mod adds a Usage button for
 // the `usage` child of the panel-body stack (mods/agent-usage), the
@@ -35,11 +35,11 @@ export default class Tabs extends View {
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
     this.toastBusy = false;
-    this.paths = { binary: `${home()}/.local/bin/usagebar`, configDir: `${home()}/.config/agent-usage` };
+    this.paths = usagePaths({}, home());
     cx.spawn(async (cx) => {
       try {
         const local = JSON.parse((await readTextFile(`${appHome()}/mods/agent-usage/local.json`)) ?? "{}");
-        this.paths = { ...this.paths, ...local };
+        this.paths = usagePaths(local, home());
       } catch { /* same defaults as the panel */ }
       this.pollToasts(cx);
     });
@@ -47,16 +47,17 @@ export default class Tabs extends View {
   }
 
   usagebar(args) {
-    return exec("/usr/bin/env", [`HERDR_PLUGIN_CONFIG_DIR=${this.paths.configDir}`, this.paths.binary, ...args]);
+    const call = usagebarExec(this.paths, args);
+    return call.options ? exec(call.command, call.args, call.options) : exec(call.command, call.args);
   }
 
   // Single-flight: a tick during an in-flight notify waits for the next one.
   pollToasts(cx) {
-    if (this.toastBusy) return;
+    if (this.toastBusy || unsupportedText(window()?.platform, this.paths.machine)) return;
     this.toastBusy = true;
     cx.spawn(async () => {
       try {
-        const r = await this.usagebar(["notify", "--json", "--panes", JSON.stringify(openPanes(agents(), panes()))]);
+        const r = await this.usagebar(["notify", "--json", "--panes", JSON.stringify(openPanes(agents(), panes(), spaces(), this.paths.machine))]);
         if (r.code !== 0) return;
         for (const n of toastNotifications(JSON.parse(r.stdout).toasts, undefined, this.paths.openCommand)) notify(n);
       } catch { /* the next tick retries */ }

@@ -78,7 +78,7 @@ panel. The preview uses synthetic account data.
   endpoints, and computes every percent, colour band and reset string. The
   mods only draw what it reports; the JSON contract is
   `docs/collect-json-v1.md`.
-- Optional `mods/agent-usage/local.json`: `binary`, `configDir`,
+- Optional `mods/agent-usage/local.json`: `binary`, `configDir`, `machine`,
   `openCommand`, `showPaneShare`.
 
 ## Watch out
@@ -102,7 +102,19 @@ panel. The preview uses synthetic account data.
   files and `app/test-support` are development files and are not installed.
   Without the binary, the panel shows
   `usagebar not found at ~/.local/bin/usagebar` and no toasts arrive.
-- **macOS and Linux only**: `usagebar` has no Windows build.
+- **`usagebar` runs on macOS and Linux only; a Windows window shows a
+  machine's usage.** `usagebar` has no Windows build and reads the agents'
+  files on the machine they run on. For a herdr-app window on Windows (or on
+  any computer other than the agents'), run
+  `scripts/herdr-app-install.sh install-host` on the agents' machine and
+  `scripts\herdr-app-install.ps1 install -Machine <name>` on Windows. That
+  writes `"machine": "<name>"` to `local.json`, and both mods then run
+  `/bin/sh -c <script> usagebar <configDir> <binary> ...` with
+  `exec(..., { on: "<name>" })`: herdr-core starts it on that machine. The
+  script only expands a leading `~/` and sets `HERDR_PLUGIN_CONFIG_DIR`.
+  Without `machine`, a Windows panel says so instead of running anything.
+  Only that machine's panes go into `--panes`, and `watchFolder` is skipped
+  (it sees this computer only), so the panel refreshes on its timers.
 - **The layout is a clone of `main` 0.1.12.** After a Herdr update, diff it
   and `mods/agent-usage-tabs/main.js` against the shipped `layouts/main.json`
   and `mods/tabs/main.js`, then re-apply only the additions listed in Built
