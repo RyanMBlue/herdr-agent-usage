@@ -34,6 +34,8 @@ panel. The preview uses synthetic account data.
     report's `group`, one pool's rows together, shortest first, with the
     `label` (`Gemini 5-hour`) on hover; the tag column widens to fit for that
     account. The compact line shows each pool's window closest to empty.
+    Claude's per-model weekly limit is such a pool: `fab 7d` after the
+    account's `5h` and `7d`, with `Fable weekly, cached 4m ago` on hover.
   - Under each account: where the numbers came from and how old they are
     (`statusLine cache · updated 1m ago`). Stale data dims the rows to 45%
     and turns that line yellow. An expired login shows a callout with the

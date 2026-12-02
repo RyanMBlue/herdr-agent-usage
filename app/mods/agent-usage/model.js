@@ -25,7 +25,8 @@ export const bandColors = (t) => ({ high: t.ansi2, mid: t.ansi3, low: t.ansi1 })
 
 // An account that meters several pools on the same durations (Antigravity:
 // its own Gemini models and third-party models, each on a 5h and a weekly
-// window) names each window's pool in `group`, its id in `id` and its meaning
+// window; Claude: a model's own weekly limit beside the account-wide 5h and
+// 7d) names each window's pool in `group`, its id in `id` and its meaning
 // in `label`; windows beyond the three slots come in `extraWindows`
 // (docs/collect-json-v1.md). Nothing here depends on which provider it is.
 

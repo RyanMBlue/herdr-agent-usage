@@ -121,6 +121,17 @@ exactly what it saw before. A window of unknown length has a null
 `windowMinutes` and its `id` as its `tag`. Readers should identify windows by
 `id`/`group`, not by slot order.
 
+Claude adds one extra window per model-scoped weekly limit (`weekly_scoped`
+in `~/.claude.json` `cachedUsageUtilization.utilization.limits`), beside the
+account-wide `5h` and `7d` slots, whichever source those came from: `id`
+`fable-weekly`, `group` `fab` (the model name's first three letters, or its
+whole slug when another model already has them), tag `7d`. That cache lags
+Claude Code's live `/usage`, so `label` states its age from the cache's own
+`fetchedAtMs` (`Fable weekly, cached 4m ago`; past 120 minutes
+`Fable weekly, stale ~150m ago`; with no timestamp just `Fable weekly,
+cached`), never from the file's modification time. A window whose reset has
+passed is left out. Without such a limit the report is unchanged.
+
 `watchFiles` excludes usage-history and notification-state files. A folder event
 alone is not evidence that an input file changed: compare that exact file's
 contents before collecting. `watchDirs` contains input-only rollout trees, not

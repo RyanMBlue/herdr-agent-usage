@@ -2,6 +2,8 @@
  * Rate-limit collection for Claude.
  * Priority: ~/.claude.json cachedUsageUtilization -> statusLine cache ->
  * another agent's observation of the same account (see windowpool.go).
+ * Per-model weekly windows always come from ~/.claude.json
+ * (claudemodelwindows.go).
  */
 package limits
 
@@ -242,6 +244,12 @@ func CollectClaudeLimits(nowMs int64, options CollectClaudeLimitsOptions) Provid
 		out := *chosen
 		if chosenProven {
 			out.Account = accountKey
+		}
+		// Per-model weekly limits exist only in ~/.claude.json, so they are
+		// read from this profile's file whichever source won the 5-hour and
+		// weekly windows. Each says its own age in its label.
+		if models := CollectClaudeModelWindows(nowMs, jsonPath); len(models) > 0 {
+			out.Extra = append(append([]LimitWindow(nil), out.Extra...), models...)
 		}
 		return out
 	}

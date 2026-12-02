@@ -332,3 +332,36 @@ test("an account with only extra windows reads as updated", () => {
   const p = { ...agyReport(), windows: [], source: "antigravity statusLine", fetchedAtMs: 0 };
   assert.match(metaText(p, 0, "/home/u"), /updated just now/);
 });
+
+// A Claude report with a per-model weekly limit: the account-wide 5h and 7d
+// windows in their slots (no pool), the model's own week as an extra window.
+const claudeModelReport = () => row({
+  windows: [
+    agyWindow("primary", undefined, undefined, undefined, "5h", 300, 63),
+    agyWindow("secondary", undefined, undefined, undefined, "7d", 10080, 32),
+  ],
+  extraWindows: [agyWindow("extra", "fable-weekly", "fab", "Fable weekly, cached 4m ago", "7d", 10080, 0)],
+});
+
+test("a Claude model's weekly window is tagged by model and hints that it is cached", () => {
+  const claude = claudeModelReport();
+  const windows = displayWindows(claude);
+  assert.deepEqual(windows.map((w) => windowTag(claude, w)), ["5h", "7d", "fab 7d"]);
+  assert.deepEqual(windows.map((w) => windowHint(claude, w)), [null, null, "Fable weekly, cached 4m ago"]);
+  // Several models each get their own row, after the account-wide windows.
+  const two = { ...claude, extraWindows: [...claude.extraWindows,
+    agyWindow("extra", "opus-weekly", "opu", "Opus weekly, stale ~150m ago", "7d", 10080, 80)] };
+  assert.deepEqual(displayWindows(two).map((w) => windowTag(two, w)), ["5h", "7d", "fab 7d", "opu 7d"]);
+  assert.equal(windowHint(two, displayWindows(two)[3]), "Opus weekly, stale ~150m ago");
+});
+
+test("the compact view keeps one window per Claude model and both account windows", () => {
+  const claude = claudeModelReport();
+  assert.deepEqual(compactWindows(claude).map((w) => windowTag(claude, w)), ["5h", "7d", "fab 7d"]);
+});
+
+test("one tag column fits a Claude model tag, so every row of the account aligns", () => {
+  const claude = claudeModelReport();
+  assert.equal(tagColumnWidth(claude, displayWindows(claude)), 42);
+  assert.equal(tagColumnWidth(claude, displayWindows({ ...claude, extraWindows: undefined })), 24);
+});
