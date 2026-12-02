@@ -160,7 +160,7 @@ herdr plugin action invoke usagebar.setup
 | --- | --- | --- | --- |
 | Antigravity CLI | Yes | Yes | Context + 5-hour and weekly quota from the CLI statusLine (opt-in, no config file — run `/statusline` inside `agy`; see `usagebar setup`). Two separate pools, each on a 5-hour and a weekly window: native Gemini models and third-party models (Claude, GPT, …) routed through it |
 | Claude Code | Yes | Yes | Subscription windows from `~/.claude.json` / statusLine cache, plus each per-model weekly limit (`fab 7d`) from `~/.claude.json`, labelled with that cache's age. Pay-as-you-go (API key, Bedrock, Vertex, Foundry, gateway) hides those windows and labels the backend from deployment env / settings |
-| Codex | Yes | Yes | Context + rate windows from local rollouts; custom `model_provider` panes are pay-as-you-go |
+| Codex | Yes | Yes | Context + rate windows from local rollouts, or from the Codex app server when no rollout is recent (see [Codex app-server reading](#codex-app-server-reading)); custom `model_provider` panes are pay-as-you-go |
 | OpenCode | Yes | Yes | The `opencode-go` subscription keeps no usage numbers on disk, so its windows come from opencode.ai, authenticated by `OPENCODE_GO_COOKIE` or a browser session imported via the Keychain ([details](#opencode-go-official-usage)); without either it degrades to a local SQLite estimate. Other backends (e.g. DeepSeek) show token/cost spend instead of plan windows |
 | Cursor | Context only | No | Context occupancy from the CLI statusLine (`cli-config.json`), which is the only local surface reporting it. No plan windows exist locally, so `$limit` stays empty and Cursor contributes no limits-pane block. See [docs/cursor-contract.md](docs/cursor-contract.md) |
 | Hermes Agent | Yes | No | Exact session lookup in the active profile's read-only `state.db`; reports anchored context, cumulative prompt-cache rate, backend identity, and session token/cost burn. No rolling quota is inferred. See [docs/hermes-contract.md](docs/hermes-contract.md) |
@@ -420,6 +420,32 @@ grok_home = "~/.grok-work"     # start Grok with GROK_HOME=~/.grok-work
   exactly one configured home contains its session; unknown or duplicate
   matches are left unassigned.
 
+### Codex app-server reading
+
+Codex writes its rate limits into a rollout only for threads it persists.
+Clients that drive Codex through its app server on ephemeral threads spend
+quota without writing one; the Claude Code codex plugin's `/codex:review` is
+one, and it has no option to persist those threads. The rollout reading then
+goes stale (`stale ~58m ago`) while the account is in use.
+
+So when the newest rollout is more than two minutes old and `~/.codex/auth.json`
+holds a ChatGPT login, usagebar starts `codex app-server` for that Codex home
+(`CODEX_HOME` set to it), sends only `initialize` and
+`account/rateLimits/read` (no thread, no turn, so no quota is spent), and stops
+it on the reply or after five seconds. The reading is shown with source
+`codex app-server` when it is newer than the rollout and goes stale on the
+same 30-minute bound. It is asked at most once per two minutes per Codex home
+(ten after a failure), with the answer cached in
+`~/.claude/herdr-usagebar/codex-app-server-*.json` (the account id is stored
+hashed). The app server is started without any inherited `CODEX_ACCESS_TOKEN`,
+so it reads that home's own login, and a reply naming another account than
+`auth.json`'s is refused. When a later ask fails, the last good
+reading stays at its own time and ages like a rollout. Without a `codex`
+binary, a login or any reply, the rollout reading is shown unchanged.
+
+`CODEX_BIN` selects the executable (otherwise `codex` from `PATH`);
+`USAGEBAR_DISABLE_CODEX_APP_SERVER=1` turns the read off.
+
 ### Grok billing RPC (opt-in)
 
 Grok quota collection tries the authenticated Web billing API first. If that
@@ -505,7 +531,7 @@ account-matched observations recorded by another agent:
 | provider | usage sources |
 | --- | --- |
 | Claude | `~/.claude.json` `cachedUsageUtilization` (+ statusLine cache), or another agent's observation of the same account |
-| Codex | `rate_limits` inside `event_msg` / `token_count` in the rollout jsonl, or another agent's observation of the same account |
+| Codex | `rate_limits` inside `event_msg` / `token_count` in the rollout jsonl, the Codex app server's `account/rateLimits/read` when newer, or another agent's observation of the same account |
 | Grok | authenticated Web billing, optional [agent stdio billing RPC](#grok-billing-rpc-opt-in), or another agent's observation of the same account |
 | **OpenCode Go** | **none of its own** (an observation by another agent still counts) |
 
@@ -791,7 +817,7 @@ Local usage is read from files that the agents already keep on your machine:
 | --- | --- |
 | Antigravity CLI | Snapshots under `~/.gemini/antigravity-cli/herdr-usagebar/` (or `USAGEBAR_STATE_DIR`), written from the CLI statusLine payload — the only local surface reporting context and quota usage; Antigravity's own `conversations/*.db` is not read (SQLite with protobuf-encoded columns; see [docs/antigravity-contract.md](docs/antigravity-contract.md)) |
 | Claude Code | `~/.claude.json`, statusLine cache under `~/.claude/herdr-usagebar/`, `settings.json` (deployment env) |
-| Codex | rollout files under `~/.codex/sessions/` |
+| Codex | rollout files under `~/.codex/sessions/`, `auth.json` (account id only), and `codex app-server` for a rate-limit read |
 | OpenCode | `~/.local/share/opencode/opencode.db` (session usage), `~/.local/share/opencode/auth.json` (credential kind only), and — for OpenCode Go's official windows — the `opencode.ai` cookie in a local Chromium profile plus that browser's Keychain "Safe Storage" password (read-only, never persisted; see [OpenCode Go official usage](#opencode-go-official-usage)) |
 | Cursor | Context snapshots under `~/.cursor/herdr-usagebar/` (or `USAGEBAR_STATE_DIR`), written from the CLI statusLine payload. The location is fixed rather than following `CURSOR_CONFIG_DIR`, which only the Cursor process can see; no Cursor file is read or modified |
 | Grok | `~/.grok/sessions/**/signals.json`, `~/.grok/auth.json` (credentials for the credits fetch), `~/.grok/config.toml` (custom-model base URLs) |
@@ -806,7 +832,8 @@ OpenCode's `providerID`, Codex's `model_provider`, Claude's deployment env,
 Grok's `config.toml`, OMP/Pi `message.provider`). Direct network calls are the
 authenticated provider usage fetches (Grok credits, OpenCode Go usage), skipped
 when their credentials are absent. The optional [Grok billing RPC](#grok-billing-rpc-opt-in)
-also launches the vendor CLI; its own startup behavior is outside the plugin's
+also launches the vendor CLI, and the [Codex app-server reading](#codex-app-server-reading)
+launches `codex app-server`; their own startup behavior is outside the plugin's
 control.
 
 ### Where a window comes from

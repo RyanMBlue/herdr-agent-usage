@@ -219,6 +219,8 @@ func codexHome() string {
 // another agent has observed this same account's windows more recently, that
 // reading wins (see windowpool.go) — which is also what makes a Codex
 // subscription driven through another harness report real numbers at all.
+// So does the Codex app server's own reading (codexappserver.go), asked only
+// when the newest rollout is no longer recent.
 func CollectCodexLimits(_ *string, nowMs int64) ProviderLimits {
 	return CollectCodexLimitsIn(codexHome(), "codex", "Codex", nowMs)
 }
@@ -262,12 +264,22 @@ func CollectCodexLimitsIn(home, providerID, label string, nowMs int64) ProviderL
 		if age := minutesBetween(observedMs, nowMs); age > codexStaleAfterMinutes {
 			markStale(&out, age)
 		}
+		// Ephemeral app-server threads spend quota without writing a
+		// rollout; the app server's own reading wins when it is newer.
+		if live := codexAppServerReading(home, providerID, label, observedMs, nowMs); live != nil {
+			out, observedMs = *live, live.FetchedAtMs
+		}
 		if borrowed := borrowCodexWindowsIn(home, providerID, label, nowMs); borrowed != nil && borrowed.FetchedAtMs > observedMs {
 			return *borrowed
 		}
 		return out
 	}
-	if borrowed := borrowCodexWindowsIn(home, providerID, label, nowMs); borrowed != nil {
+	live := codexAppServerReading(home, providerID, label, 0, nowMs)
+	borrowed := borrowCodexWindowsIn(home, providerID, label, nowMs)
+	switch {
+	case live != nil && (borrowed == nil || live.FetchedAtMs >= borrowed.FetchedAtMs):
+		return *live
+	case borrowed != nil:
 		return *borrowed
 	}
 	if len(paths) == 0 {
