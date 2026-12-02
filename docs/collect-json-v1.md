@@ -123,9 +123,12 @@ exactly what it saw before. A window of unknown length has a null
 
 Claude adds one extra window per model-scoped weekly limit (`weekly_scoped`
 in `~/.claude.json` `cachedUsageUtilization.utilization.limits`), beside the
-account-wide `5h` and `7d` slots, whichever source those came from: `id`
-`fable-weekly`, `group` `fab` (the model name's first three letters, or its
-whole slug when another model already has them), tag `7d`. That cache lags
+account-wide `5h` and `7d` slots, whichever source those came from, or
+alone when there is no account-wide reading (the entry then dates and ages
+from that cache): `id` `fable-weekly`, `group` `fab`, tag `7d`. The group is
+the model name's first three letters when no other current model shares
+them; models that would share them all get their whole slug (`fable`,
+`fab`), so every model of an account has its own group. That cache lags
 Claude Code's live `/usage`, so `label` states its age from the cache's own
 `fetchedAtMs` (`Fable weekly, cached 4m ago`; past 120 minutes
 `Fable weekly, stale ~150m ago`; with no timestamp just `Fable weekly,

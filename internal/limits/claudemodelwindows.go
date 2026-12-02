@@ -53,8 +53,21 @@ func (l claudeUsageLimit) modelName() string {
 // ClaudeModelWindowsFromJSON returns one window per model-scoped weekly limit
 // in a ~/.claude.json body, in the file's order. A window whose reset has
 // passed is dropped: its percentage belongs to a week that is over. Nil when
-// there is no such limit.
+// there is no such limit. The account-wide entries beside them play no part:
+// a model's window stands on its own entry alone.
 func ClaudeModelWindowsFromJSON(rawJSON string, nowMs int64) []LimitWindow {
+	return parseClaudeModelWindows(rawJSON, nowMs).windows
+}
+
+// claudeModelWindows is what ~/.claude.json says about per-model limits:
+// the windows, and when Claude Code fetched them (0: the cache has no
+// timestamp of its own).
+type claudeModelWindows struct {
+	windows     []LimitWindow
+	fetchedAtMs int64
+}
+
+func parseClaudeModelWindows(rawJSON string, nowMs int64) claudeModelWindows {
 	var parsed struct {
 		CachedUsageUtilization *struct {
 			FetchedAtMs *float64 `json:"fetchedAtMs"`
@@ -64,19 +77,21 @@ func ClaudeModelWindowsFromJSON(rawJSON string, nowMs int64) []LimitWindow {
 		} `json:"cachedUsageUtilization"`
 	}
 	if err := json.Unmarshal([]byte(rawJSON), &parsed); err != nil {
-		return nil
+		return claudeModelWindows{}
 	}
 	cache := parsed.CachedUsageUtilization
 	if cache == nil || cache.Utilization == nil {
-		return nil
+		return claudeModelWindows{}
 	}
 	// The file's mtime says nothing about this cache (Claude Code rewrites
 	// the file for unrelated reasons), so age comes from the cache's own
 	// fetchedAtMs or is left unknown.
 	freshness := claudeCacheFreshness(cache.FetchedAtMs, nowMs)
 
+	// First the live windows, then their names: whether a model's short tag
+	// is free depends on every other model still in its week.
+	var names []string
 	var out []LimitWindow
-	groups := map[string]bool{}
 	for _, limit := range cache.Utilization.Limits {
 		name := limit.modelName()
 		if name == "" {
@@ -86,22 +101,33 @@ func ClaudeModelWindowsFromJSON(rawJSON string, nowMs int64) []LimitWindow {
 		if window == nil || resetHasPassed(window, nowMs) {
 			continue
 		}
-		window.ID = modelSlug(name) + "-weekly"
-		window.Group = modelGroup(name, groups)
 		window.Label = name + " weekly, " + freshness
-		groups[window.Group] = true
+		names = append(names, name)
 		out = append(out, *window)
 	}
-	return out
+	ids := map[string]bool{}
+	for i, group := range modelGroups(names) {
+		out[i].Group = group
+		out[i].ID = uniqueName(modelSlug(names[i])+"-weekly", ids)
+	}
+	result := claudeModelWindows{windows: out}
+	if f := cache.FetchedAtMs; f != nil && !math.IsNaN(*f) && !math.IsInf(*f, 0) {
+		result.fetchedAtMs = int64(*f)
+	}
+	return result
 }
 
 // CollectClaudeModelWindows reads path and returns its model-scoped windows.
 func CollectClaudeModelWindows(nowMs int64, path string) []LimitWindow {
+	return readClaudeModelWindows(nowMs, path).windows
+}
+
+func readClaudeModelWindows(nowMs int64, path string) claudeModelWindows {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return claudeModelWindows{}
 	}
-	return ClaudeModelWindowsFromJSON(string(raw), nowMs)
+	return parseClaudeModelWindows(string(raw), nowMs)
 }
 
 // claudeCacheFreshness words how old cachedUsageUtilization is, with the
@@ -147,17 +173,45 @@ func modelSlug(name string) string {
 	return b.String()
 }
 
-// modelGroup is a model's short pool tag: the first letters of its name.
-// When two models share those letters, the later one keeps its whole slug so
-// the two pools stay apart.
-func modelGroup(name string, taken map[string]bool) string {
-	slug := modelSlug(name)
-	short := []rune(strings.ReplaceAll(slug, "-", ""))
+// modelGroups names each model's pool, one per model and all distinct, so
+// the compact view (one window per pool) never hides a model. A model gets
+// the first letters of its name ("fab") when no other model shares them;
+// models that would share them all get their whole slug ("fable", "fab"), so
+// neither looks like the other's short form. Models whose slugs are equal
+// too are numbered ("fable", "fable-2").
+func modelGroups(names []string) []string {
+	shortCount := map[string]int{}
+	for _, name := range names {
+		shortCount[shortModelGroup(name)]++
+	}
+	groups := make([]string, len(names))
+	taken := map[string]bool{}
+	for i, name := range names {
+		group := shortModelGroup(name)
+		if shortCount[group] > 1 {
+			group = modelSlug(name)
+		}
+		groups[i] = uniqueName(group, taken)
+	}
+	return groups
+}
+
+// uniqueName returns base, or base numbered from 2 when taken already, and
+// records the result as taken.
+func uniqueName(base string, taken map[string]bool) string {
+	name := base
+	for n := 2; taken[name]; n++ {
+		name = base + "-" + itoa(n)
+	}
+	taken[name] = true
+	return name
+}
+
+// shortModelGroup is the first letters of a model's name.
+func shortModelGroup(name string) string {
+	short := []rune(strings.ReplaceAll(modelSlug(name), "-", ""))
 	if len(short) > claudeModelWindowGroupLen {
 		short = short[:claudeModelWindowGroupLen]
 	}
-	if group := string(short); !taken[group] {
-		return group
-	}
-	return slug
+	return string(short)
 }

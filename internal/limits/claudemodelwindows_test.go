@@ -113,13 +113,52 @@ func TestClaudeModelWindows_OnePerModelNamedGenerically(t *testing.T) {
 	}
 }
 
-func TestClaudeModelWindows_SharedPrefixKeepsPoolsApart(t *testing.T) {
+func TestClaudeModelWindows_GroupsAreUniquePerAccount(t *testing.T) {
+	type name struct{ id, group string }
+	cases := []struct {
+		label  string
+		models []string
+		want   []name
+	}{
+		// Both models that would share "fab" get their whole name, not just
+		// the second, so neither reads as the other's short form.
+		{"shared prefix", []string{"Fable", "Fable Mini"}, []name{{"fable-weekly", "fable"}, {"fable-mini-weekly", "fable-mini"}}},
+		// The reported case: "Fab"'s whole slug is "fab", Fable's short tag.
+		{"short name equals a short tag", []string{"Fable", "Fab"}, []name{{"fable-weekly", "fable"}, {"fab-weekly", "fab"}}},
+		{"order does not matter", []string{"Fab", "Fable"}, []name{{"fab-weekly", "fab"}, {"fable-weekly", "fable"}}},
+		// Unrelated models keep their short tags.
+		{"three-way with a bystander", []string{"Fable", "Opus", "Fable Mini", "Fab"},
+			[]name{{"fable-weekly", "fable"}, {"opus-weekly", "opu"}, {"fable-mini-weekly", "fable-mini"}, {"fab-weekly", "fab"}}},
+		// Names whose slugs match are numbered.
+		{"same slug", []string{"Fable 2", "Fable-2"}, []name{{"fable-2-weekly", "fable-2"}, {"fable-2-weekly-2", "fable-2-2"}}},
+	}
+	for _, c := range cases {
+		var limits []map[string]any
+		for _, m := range c.models {
+			limits = append(limits, scopedLimit(m, 10, "2026-12-04T09:59:59Z"))
+		}
+		got := ClaudeModelWindowsFromJSON(claudeJSONWithLimits(t, nil, limits...), modelTestNowMs)
+		var names []name
+		groups := map[string]bool{}
+		for _, w := range got {
+			names = append(names, name{w.ID, w.Group})
+			groups[w.Group] = true
+		}
+		if !reflect.DeepEqual(names, c.want) || len(groups) != len(c.models) {
+			t.Errorf("%s: %+v", c.label, names)
+		}
+	}
+}
+
+// An expired model's short tag frees up: only models still in their week
+// compete for it.
+func TestClaudeModelWindows_AnExpiredModelDoesNotForceLongNames(t *testing.T) {
 	raw := claudeJSONWithLimits(t, nil,
-		scopedLimit("Fable", 10, "2026-12-04T09:59:59Z"),
-		scopedLimit("Fable Mini", 20, "2026-12-04T09:59:59Z"))
+		scopedLimit("Fab", 100, "2026-12-01T09:59:59Z"),
+		scopedLimit("Fable", 10, "2026-12-04T09:59:59Z"))
 	got := ClaudeModelWindowsFromJSON(raw, modelTestNowMs)
-	if len(got) != 2 || got[0].Group != "fab" || got[1].Group != "fable-mini" {
-		t.Fatalf("groups = %+v", got)
+	if len(got) != 1 || got[0].Group != "fab" || got[0].ID != "fable-weekly" {
+		t.Fatalf("windows = %+v", got)
 	}
 }
 
@@ -243,5 +282,88 @@ func TestCollectClaudeLimits_WithoutWeeklyScopedTheReportIsUnchanged(t *testing.
 	}
 	if containsStr(string(withLimits), "extraWindows") {
 		t.Fatalf("report has extraWindows: %s", withLimits)
+	}
+}
+
+// claudeJSONBody is a ~/.claude.json body with the given utilization object.
+func claudeJSONBody(t *testing.T, fetchedAtMs *int64, utilization map[string]any) string {
+	t.Helper()
+	cache := map[string]any{"utilization": utilization}
+	if fetchedAtMs != nil {
+		cache["fetchedAtMs"] = *fetchedAtMs
+	}
+	raw, err := json.Marshal(map[string]any{"cachedUsageUtilization": cache})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func collectClaudeWith(t *testing.T, claudeJSON string, statusLine bool) ProviderLimits {
+	t.Helper()
+	dir := t.TempDir()
+	cachePath := filepath.Join(dir, "cache.json")
+	jsonPath := filepath.Join(dir, "claude.json")
+	if statusLine {
+		writeStatusLineCache(t, cachePath, modelTestNowMs)
+	}
+	if err := os.WriteFile(jsonPath, []byte(claudeJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return CollectClaudeLimits(modelTestNowMs, CollectClaudeLimitsOptions{StatusLineCachePath: cachePath, ClaudeJSONPath: jsonPath})
+}
+
+func TestCollectClaudeLimits_ModelWindowStandsOnItsOwnEntry(t *testing.T) {
+	fable := scopedLimit("Fable", 93, "2026-12-04T09:59:59Z")
+	expiredFiveHour := map[string]any{"utilization": 80, "resets_at": "2026-12-01T02:59:59Z"}
+	cases := []struct {
+		label       string
+		utilization map[string]any
+		statusLine  bool
+		wantSource  string
+	}{
+		// The reported case: the statusLine supplies 5h/7d while
+		// ~/.claude.json's own five_hour has expired.
+		{"statusLine 5h/7d, claude.json five_hour expired",
+			map[string]any{"five_hour": expiredFiveHour, "limits": []any{fable}}, true, "claude statusLine cache"},
+		{"statusLine 5h/7d, claude.json without account-wide windows",
+			map[string]any{"limits": []any{fable}}, true, "claude statusLine cache"},
+		{"claude.json account-wide windows unusable, no statusLine",
+			map[string]any{"five_hour": map[string]any{"utilization": nil}, "seven_day": nil, "limits": []any{fable}}, false, "claude.json cachedUsageUtilization"},
+		{"only the model entry anywhere",
+			map[string]any{"limits": []any{fable}}, false, "claude.json cachedUsageUtilization"},
+	}
+	for _, c := range cases {
+		got := collectClaudeWith(t, claudeJSONBody(t, minutesBefore(modelTestNowMs, 10), c.utilization), c.statusLine)
+		if got.Source != c.wantSource || len(got.Extra) != 1 || got.Extra[0].ID != "fable-weekly" || got.Extra[0].UsedPercentage != 93 {
+			t.Errorf("%s: source %q extra %+v", c.label, got.Source, got.Extra)
+			continue
+		}
+		if got.Extra[0].Label != "Fable weekly, cached 10m ago" || got.NoReadingYet || got.Status() != StatusOK {
+			t.Errorf("%s: %+v status %s", c.label, got, got.Status())
+		}
+	}
+}
+
+func TestCollectClaudeLimits_ModelOnlyEntryAgesFromTheCache(t *testing.T) {
+	body := claudeJSONBody(t, minutesBefore(modelTestNowMs, 300), map[string]any{"limits": []any{scopedLimit("Fable", 93, "2026-12-04T09:59:59Z")}})
+	got := collectClaudeWith(t, body, false)
+	if got.FetchedAtMs != *minutesBefore(modelTestNowMs, 300) || got.StaleMinutes == nil || *got.StaleMinutes != 300 {
+		t.Fatalf("got %+v", got)
+	}
+	if got.Account != "" {
+		t.Fatalf("an unproven claude.json reading carries a join key: %q", got.Account)
+	}
+	// No timestamp of its own: dated now, and the window says "cached".
+	got = collectClaudeWith(t, claudeJSONBody(t, nil, map[string]any{"limits": []any{scopedLimit("Fable", 93, "2026-12-04T09:59:59Z")}}), false)
+	if got.FetchedAtMs != modelTestNowMs || got.StaleMinutes != nil || got.Extra[0].Label != "Fable weekly, cached" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestCollectClaudeLimits_AnExpiredModelEntryAloneIsNoReading(t *testing.T) {
+	body := claudeJSONBody(t, nil, map[string]any{"limits": []any{scopedLimit("Fable", 93, "2026-12-01T09:59:59Z")}})
+	if got := collectClaudeWith(t, body, false); !got.NoReadingYet || got.Extra != nil {
+		t.Fatalf("got %+v", got)
 	}
 }

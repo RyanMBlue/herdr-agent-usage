@@ -365,3 +365,12 @@ test("one tag column fits a Claude model tag, so every row of the account aligns
   assert.equal(tagColumnWidth(claude, displayWindows(claude)), 42);
   assert.equal(tagColumnWidth(claude, displayWindows({ ...claude, extraWindows: undefined })), 24);
 });
+
+test("two Claude models with distinct groups both stay in the compact view", () => {
+  const claude = { ...claudeModelReport(), extraWindows: [
+    agyWindow("extra", "fable-weekly", "fable", "Fable weekly, cached 4m ago", "7d", 10080, 0),
+    agyWindow("extra", "fab-weekly", "fab", "Fab weekly, cached 4m ago", "7d", 10080, 60),
+  ] };
+  assert.deepEqual(compactWindows(claude).map((w) => windowTag(claude, w)), ["5h", "7d", "fable 7d", "fab 7d"]);
+  assert.equal(tagColumnWidth(claude, displayWindows(claude)), 56);
+});

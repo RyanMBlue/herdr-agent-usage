@@ -240,18 +240,23 @@ func CollectClaudeLimits(nowMs int64, options CollectClaudeLimitsOptions) Provid
 		consider(borrowed, false)
 	}
 
+	// Per-model weekly limits stand on their own entries in ~/.claude.json,
+	// so they are read whether or not any 5-hour or weekly reading exists.
+	models := readClaudeModelWindows(nowMs, jsonPath)
 	if chosen != nil {
 		out := *chosen
 		if chosenProven {
 			out.Account = accountKey
 		}
-		// Per-model weekly limits exist only in ~/.claude.json, so they are
-		// read from this profile's file whichever source won the 5-hour and
-		// weekly windows. Each says its own age in its label.
-		if models := CollectClaudeModelWindows(nowMs, jsonPath); len(models) > 0 {
-			out.Extra = append(append([]LimitWindow(nil), out.Extra...), models...)
+		// Whichever source won the 5-hour and weekly windows, the model
+		// windows come from this profile's file; each states its own age.
+		if len(models.windows) > 0 {
+			out.Extra = append(append([]LimitWindow(nil), out.Extra...), models.windows...)
 		}
 		return out
+	}
+	if len(models.windows) > 0 {
+		return claudeModelWindowsOnly(models, nowMs)
 	}
 	note := "no ~/.claude.json utilization and no statusLine cache"
 	out := ProviderLimits{
@@ -296,4 +301,28 @@ func readStatusLineSnapshot(nowMs int64, path string) statusLineSnapshot {
 		markStale(&out, ageMin)
 	}
 	return statusLineSnapshot{limits: &out, email: parsed.AccountEmail, org: parsed.OrganizationUUID}
+}
+
+// claudeModelWindowsOnly is a profile whose only reading is its per-model
+// weekly limits. The entry takes the cache's own fetch time and ages on the
+// same bound as the rest of ~/.claude.json; with no timestamp it is dated now
+// and its windows' labels say "cached". Like every other cachedUsageUtilization
+// reading it proves no account, so it carries no join key: it stays local and
+// never stands in for a sibling profile's windows.
+func claudeModelWindowsOnly(models claudeModelWindows, nowMs int64) ProviderLimits {
+	fetched := models.fetchedAtMs
+	if fetched <= 0 {
+		fetched = nowMs
+	}
+	out := ProviderLimits{
+		ProviderID:  "claude",
+		Label:       "Claude",
+		Extra:       models.windows,
+		Source:      "claude.json cachedUsageUtilization",
+		FetchedAtMs: fetched,
+	}
+	if age := int(math.Max(0, math.Round(float64(nowMs-fetched)/60_000))); age > claudeJSONStaleMinutes {
+		markStale(&out, age)
+	}
+	return out
 }
