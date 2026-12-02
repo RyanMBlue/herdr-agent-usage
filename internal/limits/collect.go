@@ -349,11 +349,21 @@ func expireElapsedWindows(p ProviderLimits, nowMs int64) ProviderLimits {
 		if resetMs := *w.ResetsAt * 1000; resetMs > nowMs || p.FetchedAtMs >= resetMs {
 			return w
 		}
-		return &LimitWindow{UsedPercentage: 0, WindowMinutes: w.WindowMinutes}
+		// A reset window keeps its name: only the reading is cleared.
+		return &LimitWindow{UsedPercentage: 0, WindowMinutes: w.WindowMinutes, ID: w.ID, Group: w.Group, Label: w.Label}
 	}
 	p.Primary = expire(p.Primary)
 	p.Secondary = expire(p.Secondary)
 	p.Tertiary = expire(p.Tertiary)
+	if len(p.Extra) > 0 {
+		// Copy rather than rewrite in place: the slice may be shared with the
+		// caller's snapshot.
+		extra := make([]LimitWindow, len(p.Extra))
+		for i := range p.Extra {
+			extra[i] = *expire(&p.Extra[i])
+		}
+		p.Extra = extra
+	}
 	return p
 }
 

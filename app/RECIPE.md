@@ -23,13 +23,17 @@ panel. The preview uses synthetic account data.
   - Per provider: a heading (icon 16, name 13 semibold, `2 accounts` when
     grouped), then per account a line with the profile name, plan (`muted`)
     and email or home path (11, `dim`, right-aligned).
-  - Per window, a 22px row: tag (`5h`, mono 11.5; Antigravity's two weekly
-    allotments read `gem` and `3p` instead of `7d` twice, with `Gemini weekly`
-    / `third-party weekly` on hover), a 6px bar, `62% left`
+  - Per window, a 22px row: tag (`5h`, mono 11.5), a 6px bar, `62% left`
     (or `used`), reset (`2h 14m`, `dim`). Bars are green ≥50% left, yellow
     ≥20%, red below (`ansi2` / `ansi3` / `ansi1`), track at 15% of the same
     colour. A `⚠ empty in ~38m` line sits under a window that will run out
     before it resets.
+  - An account that meters several pools (Antigravity: Gemini and
+    third-party models, each on a 5h and a weekly window) names each window
+    by pool and duration (`gem 5h`, `gem 7d`, `3p 5h`, `3p 7d`) from the
+    report's `group`, one pool's rows together, shortest first, with the
+    `label` (`Gemini 5-hour`) on hover; the tag column widens to fit for that
+    account. The compact line shows each pool's window closest to empty.
   - Under each account: where the numbers came from and how old they are
     (`statusLine cache · updated 1m ago`). Stale data dims the rows to 45%
     and turns that line yellow. An expired login shows a callout with the

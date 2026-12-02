@@ -44,12 +44,16 @@ From the statusLine payload, this provider reads:
   — the latest completed turn's cache breakdown, present only after the first
   turn. Feeds `$cache_*`; there is no session-cumulative cache counter
   locally, so `SessionCache` is intentionally left unset.
-- `quota` — a map of weekly allotments, keyed by Antigravity's own bucket id.
-  Two buckets were observed: `gemini-weekly` (Antigravity's native model) and
-  `3p-weekly` (third-party models — Claude, GPT, … — routed through it), each
-  carrying `remaining_fraction` (0-1) and an absolute `reset_time` (RFC3339).
-  `reset_in_seconds` is also present but not used: it is only accurate at
-  capture time, while `reset_time` is an absolute instant.
+- `quota` — a map of quota buckets, keyed by Antigravity's own bucket id of
+  the form `<pool>-<period>`. Four buckets are observed: `gemini-5h` and
+  `gemini-weekly` (Antigravity's native Gemini models), `3p-5h` and
+  `3p-weekly` (third-party models — Claude, GPT, … — routed through it). Each
+  carries `remaining_fraction` (0-1) and an absolute `reset_time` (RFC3339).
+  A bucket the account has not drawn on yet reports `remaining_fraction: 1`
+  and `reset_time: "1970-01-01T00:00:00Z"`. Earlier `1.2.x` payloads carried
+  only the two weekly buckets. `reset_in_seconds` is also present but not
+  used: it is only accurate at capture time, while `reset_time` is an
+  absolute instant.
 - `plan_tier` — a human label for the account's plan (e.g. `"Antigravity
   Starter Quota"`), shown as `$provider`'s plan type.
 - `transcript_path` — recorded by herdr's hook as `agent_session_path`
@@ -89,8 +93,20 @@ reads whichever snapshot is freshest across every known session, not one tied
 to a specific pane, since any pane's observation of a shared account speaks
 for the whole account.
 
-`gemini-weekly` is shown as the sidebar `$limit` row's primary window (the
-account's own native quota); `3p-weekly` as secondary. Both share the same
-one-week duration, so — unlike Claude's 5h/7d split — the primary/secondary
-assignment is a display convention (native quota first), not a duration
-ranking.
+Each bucket becomes one limit window with the bucket's own length (300
+minutes for `*-5h`, 10080 for `*-weekly`; `<n>m`, `<n>h`, `<n>d`, `daily` and
+`monthly` are also read) and its own `reset_time`. The window carries the
+bucket id, the pool's short name (`gem`, `3p`) and a label (`Gemini 5-hour`),
+so renderers name it by bucket rather than by position.
+
+`gemini-weekly` keeps the primary slot (the sidebar `$limit` row and the
+low-quota toasts) and `3p-weekly` the secondary slot, exactly as before the
+5-hour buckets appeared, so readers that only know the three slots are
+unchanged. Both are one week long, so this is a display convention (native
+quota first), not a duration ranking. Every other bucket — the 5-hour ones
+and any id not seen before — is reported in `extraWindows` of
+`collect --format v1` (see [collect-json-v1.md](collect-json-v1.md#multi-pool-windows)),
+ordered by pool (Gemini, third-party, then unknown pools) and shortest window
+first. An unknown id is shown rather than dropped: its pool is the id before
+the last `-`, or the whole id when the period cannot be read, in which case
+the window has no length and is tagged by its id.

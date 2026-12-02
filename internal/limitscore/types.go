@@ -30,6 +30,17 @@ type LimitWindow struct {
 	// RunOut projection from the recent-pace history pass. Nil when there is
 	// not enough history, the pace is flat/negative, or it holds until reset.
 	RunOut *RunOutEstimate `json:"runOut,omitempty"`
+	// ID is the provider's own name for the window when duration alone does
+	// not identify it (one account metering several resource pools on the
+	// same durations). Empty for single-pool providers.
+	ID string `json:"id,omitempty"`
+	// Group is a short display name for the resource pool the window meters,
+	// so a renderer can keep a pool's windows together and tell pools apart.
+	// Empty for single-pool providers.
+	Group string `json:"group,omitempty"`
+	// Label describes the window in words, for hover text. Empty when the
+	// duration tag says everything.
+	Label string `json:"label,omitempty"`
 }
 
 // ProviderLimits is a per-provider rate-limit snapshot used for display.
@@ -41,7 +52,11 @@ type ProviderLimits struct {
 	// Secondary is the mid window (weekly).
 	Secondary *LimitWindow
 	// Tertiary is the long window (monthly). OpenCode Go etc.
-	Tertiary    *LimitWindow
+	Tertiary *LimitWindow
+	// Extra holds windows beyond the three duration slots, in display order:
+	// further pools of a multi-pool account, each named by its ID and Group.
+	// Omitted from JSON when empty so single-pool entries are unchanged.
+	Extra       []LimitWindow `json:",omitempty"`
 	PlanType    *string
 	Source      string
 	FetchedAtMs int64
@@ -129,7 +144,7 @@ var AllStatuses = []Status{StatusOK, StatusStale, StatusNeedsLogin, StatusNoData
 
 // HasWindows reports whether any limit window is present.
 func (p ProviderLimits) HasWindows() bool {
-	return p.Primary != nil || p.Secondary != nil || p.Tertiary != nil
+	return p.Primary != nil || p.Secondary != nil || p.Tertiary != nil || len(p.Extra) > 0
 }
 
 // Status derives the entry's health from the structured fields adapters set

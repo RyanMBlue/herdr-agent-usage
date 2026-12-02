@@ -65,6 +65,12 @@ Adding fields is compatible. Renaming or removing one bumps `version`.
       "resetIn": "2h 14m",           // "" when unknown
       "runOut": { "minutesToEmpty": 38, "emptyBeforeReset": true, "text": "empty in ~38m" }
     }],
+    // Only for an account metering several pools (see "Multi-pool windows"):
+    // further windows, same shape, slot "extra". Absent for every other entry.
+    "extraWindows": [{
+      "slot": "extra", "tag": "5h", "windowMinutes": 300, "...": "...",
+      "id": "gemini-5h", "group": "gem", "label": "Gemini 5-hour"
+    }],
     "paneActivity": {                // null with --quotas-only or no activity
       "windowMinutes": 300, "tag": "5h", "totalTokens": 1234,
       "panes": [{ "paneId": "p1", "label": "api", "tokens": 876, "sharePercent": 71 }]
@@ -94,6 +100,26 @@ only when a selected row has a non-empty account key, then shares in
 configuration order before filtering the output. Without a proven account,
 unselected siblings are not fetched. `sameAccountAs` always refers to a row
 retained in the same report.
+
+## Multi-pool windows
+
+Most providers meter one quota on up to three durations, and the `slot` and
+`tag` say everything. Some accounts meter several pools on the same
+durations: Antigravity has its own Gemini models and third-party models, each
+on a 5-hour and a weekly window. Such windows carry three optional fields,
+absent everywhere else:
+
+- `id` — the provider's own name for the window (`gemini-5h`, `3p-weekly`).
+- `group` — a short name for the pool (`gem`, `3p`). Draw it beside the
+  duration (`gem 5h`) and keep a pool's windows together.
+- `label` — the window in words (`Gemini 5-hour`), for hover text.
+
+The `windows` slots keep the windows older readers already showed (for
+Antigravity, `gemini-weekly` as primary and `3p-weekly` as secondary). Every
+further window goes in `extraWindows`, so a reader that predates it sees
+exactly what it saw before. A window of unknown length has a null
+`windowMinutes` and its `id` as its `tag`. Readers should identify windows by
+`id`/`group`, not by slot order.
 
 `watchFiles` excludes usage-history and notification-state files. A folder event
 alone is not evidence that an input file changed: compare that exact file's

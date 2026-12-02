@@ -9,7 +9,7 @@ import {
   FAMILIES, OPEN_COMMAND, bandColors, fillWidth, emptyTitle, clock, tilde, sourceText, ago, openPanes,
   groupAccounts, groupName, accountTitle, hint, percentWord, shareLine, noDataText, metaText, calloutParts,
   compactName, compactPlaceholder, lowCacheText, emptyStateTitle, footerText, errorText, toastNotifications,
-  windowTag, windowHint, usagePaths, usagebarExec, remoteHomeExec, unsupportedText,
+  windowTag, windowHint, displayWindows, compactWindows, tagColumnWidth, usagePaths, usagebarExec, remoteHomeExec, unsupportedText,
 } from "./model.js";
 
 const HOME = "/home/user-1";
@@ -271,22 +271,64 @@ test("remoteHomeExec asks the machine for its home", () => {
   assert.deepEqual(remoteHomeExec("dev-box").options, { on: "dev-box" });
 });
 
-// Antigravity's two weekly allotments both carry the tag "7d"; the slot names them.
-test("windowTag names Antigravity's weekly slots and leaves every other tag alone", () => {
-  const agy = row({ providerId: "agy", family: "agy" });
-  assert.equal(windowTag(agy, { slot: "primary", tag: "7d" }), "gem");
-  assert.equal(windowTag(agy, { slot: "secondary", tag: "7d" }), "3p");
-  assert.equal(windowTag(agy, { slot: "tertiary", tag: "7d" }), "7d");
-  assert.equal(windowTag(agy, { slot: "toString", tag: "7d" }), "7d");
-  assert.equal(windowTag(agy, { tag: "7d" }), "7d");
+// An Antigravity report as usagebar writes it: the weekly buckets in the
+// primary/secondary slots, the 5-hour ones as extra windows, each named.
+const agyWindow = (slot, id, group, label, tag, windowMinutes, remainingPercent) =>
+  ({ slot, id, group, label, tag, windowMinutes, remainingPercent, displayPercent: remainingPercent, band: "high", barFill: remainingPercent / 100 });
+const agyReport = () => row({
+  providerId: "agy", family: "agy",
+  windows: [
+    agyWindow("primary", "gemini-weekly", "gem", "Gemini weekly", "7d", 10080, 73),
+    agyWindow("secondary", "3p-weekly", "3p", "third-party weekly", "7d", 10080, 90),
+  ],
+  extraWindows: [
+    agyWindow("extra", "gemini-5h", "gem", "Gemini 5-hour", "5h", 300, 96),
+    agyWindow("extra", "3p-5h", "3p", "third-party 5-hour", "5h", 300, 50),
+  ],
+});
+
+test("windowTag names a pool's window by pool and duration, from the window's own fields", () => {
+  const agy = agyReport();
+  assert.deepEqual(displayWindows(agy).map((w) => windowTag(agy, w)), ["gem 5h", "gem 7d", "3p 5h", "3p 7d"]);
+  // The slot no longer names anything: a pool's window in any slot reads the same.
+  assert.equal(windowTag(agy, { slot: "secondary", id: "gemini-weekly", group: "gem", tag: "7d" }), "gem 7d");
+  // A bucket of unknown length is tagged by its id alone, not "id id".
+  assert.equal(windowTag(agy, { slot: "extra", id: "imagen-burst", group: "imagen-burst", tag: "imagen-burst" }), "imagen-burst");
+  // Single-pool providers keep their duration tag.
   assert.equal(windowTag(row(), { slot: "primary", tag: "5h" }), "5h");
   assert.equal(windowTag(row({ providerId: "codex", family: "codex" }), { slot: "secondary", tag: "7d" }), "7d");
 });
 
-test("windowHint spells out a named slot and is null for a plain duration tag", () => {
-  const agy = row({ providerId: "agy", family: "agy" });
-  assert.equal(windowHint(agy, { slot: "primary", tag: "7d" }), "Gemini weekly");
-  assert.equal(windowHint(agy, { slot: "secondary", tag: "7d" }), "third-party weekly");
-  assert.equal(windowHint(agy, { slot: "tertiary", tag: "7d" }), null);
+test("windowHint spells out a pool's window and is null for a plain duration tag", () => {
+  const agy = agyReport();
+  assert.deepEqual(displayWindows(agy).map((w) => windowHint(agy, w)), ["Gemini 5-hour", "Gemini weekly", "third-party 5-hour", "third-party weekly"]);
   assert.equal(windowHint(row(), { slot: "primary", tag: "5h" }), null);
+});
+
+test("displayWindows groups a pool's windows shortest first and leaves single-pool accounts alone", () => {
+  assert.deepEqual(displayWindows(agyReport()).map((w) => w.id), ["gemini-5h", "gemini-weekly", "3p-5h", "3p-weekly"]);
+  // An older report (weekly buckets only) still shows both.
+  assert.deepEqual(displayWindows({ ...agyReport(), extraWindows: undefined }).map((w) => w.id), ["gemini-weekly", "3p-weekly"]);
+  const claude = row({ windows: [{ slot: "primary", tag: "5h" }, { slot: "secondary", tag: "7d" }] });
+  assert.deepEqual(displayWindows(claude), claude.windows);
+  assert.deepEqual(displayWindows(row({ windows: [] })), []);
+});
+
+test("compactWindows keeps the window closest to empty per pool", () => {
+  const agy = agyReport();
+  assert.deepEqual(compactWindows(agy).map((w) => windowTag(agy, w)), ["gem 7d", "3p 5h"]);
+  const claude = row({ windows: [{ slot: "primary", tag: "5h", remainingPercent: 90 }, { slot: "secondary", tag: "7d", remainingPercent: 10 }] });
+  assert.deepEqual(compactWindows(claude), claude.windows);
+});
+
+test("tagColumnWidth widens only for longer pool tags", () => {
+  const claude = row({ windows: [{ slot: "primary", tag: "5h" }, { slot: "tertiary", tag: "30d" }] });
+  assert.equal(tagColumnWidth(claude, displayWindows(claude)), 24);
+  const agy = agyReport();
+  assert.equal(tagColumnWidth(agy, displayWindows(agy)), 42);
+});
+
+test("an account with only extra windows reads as updated", () => {
+  const p = { ...agyReport(), windows: [], source: "antigravity statusLine", fetchedAtMs: 0 };
+  assert.match(metaText(p, 0, "/home/u"), /updated just now/);
 });

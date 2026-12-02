@@ -76,13 +76,17 @@ type ProviderReport struct {
 	Action       string  `json:"action"`
 	// Windows are in display order (primary, secondary, tertiary) and hold
 	// only the windows the provider reported.
-	Windows      []WindowReport      `json:"windows"`
+	Windows []WindowReport `json:"windows"`
+	// ExtraWindows are windows beyond the three slots (slot "extra"), for an
+	// account that meters several pools; each names its pool in Group.
+	// Omitted when empty, so readers that predate it see no change.
+	ExtraWindows []WindowReport      `json:"extraWindows,omitempty"`
 	PaneActivity *PaneActivityReport `json:"paneActivity"`
 }
 
 // WindowReport is one limit window with its display values precomputed.
 type WindowReport struct {
-	// Slot is "primary", "secondary" or "tertiary".
+	// Slot is "primary", "secondary" or "tertiary", or "extra" in ExtraWindows.
 	Slot          string  `json:"slot"`
 	Tag           string  `json:"tag"`
 	WindowMinutes *int    `json:"windowMinutes"`
@@ -98,6 +102,11 @@ type WindowReport struct {
 	ResetsAt       *int64       `json:"resetsAt"`
 	ResetIn        string       `json:"resetIn"`
 	RunOut         *RunOutEntry `json:"runOut"`
+	// ID, Group and Label name the window for a multi-pool account (see
+	// LimitWindow); omitted for every other provider.
+	ID    string `json:"id,omitempty"`
+	Group string `json:"group,omitempty"`
+	Label string `json:"label,omitempty"`
 }
 
 // RunOutEntry is the run-out projection; Text is set only when it warns.
@@ -243,6 +252,11 @@ func providerReport(p ProviderLimits, percent core.LimitPercent, nowMs int64) Pr
 			out.Windows = append(out.Windows, windowReport(slot.name, windowTag(slot.window, slot.fallback), *slot.window, percent, nowMs))
 		}
 	}
+	for _, w := range p.Extra {
+		// An extra window of unknown length has no duration to tag it by;
+		// its own id is the only name it has.
+		out.ExtraWindows = append(out.ExtraWindows, windowReport("extra", windowTag(&w, w.ID), w, percent, nowMs))
+	}
 	if p.PaneActivity != nil {
 		out.PaneActivity = paneActivityReport(*p.PaneActivity)
 	}
@@ -261,6 +275,9 @@ func windowReport(slot, tag string, w LimitWindow, percent core.LimitPercent, no
 		BarFill:          percent.BarFill(rem) / 100,
 		Band:             bar.ToneForRemaining(float64(rem)),
 		ResetsAt:         w.ResetsAt,
+		ID:               w.ID,
+		Group:            w.Group,
+		Label:            w.Label,
 	}
 	if w.ResetsAt != nil && *w.ResetsAt > 0 {
 		out.ResetIn = formatResetIn(*w.ResetsAt*1000 - nowMs)

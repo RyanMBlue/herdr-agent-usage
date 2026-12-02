@@ -23,27 +23,57 @@ export const AGENT_IDS = { antigravity: "agy", "cursor-agent": "cursor" };
 // Bar colours by the report's colour band.
 export const bandColors = (t) => ({ high: t.ansi2, mid: t.ansi3, low: t.ansi1 });
 
-// Windows whose duration tag does not tell them apart, by family and slot.
-// Antigravity has two weekly allotments and usagebar reports them in a fixed
-// slot order (docs/antigravity-contract.md): primary is the native Gemini
-// models, secondary the third-party models routed through it. Both are "7d".
-const SLOT_NAMES = {
-  agy: {
-    primary: { tag: "gem", hint: "Gemini weekly" },
-    secondary: { tag: "3p", hint: "third-party weekly" },
-  },
-};
-const slotName = (p, w) => {
-  const slots = SLOT_NAMES[p?.family];
-  return slots && Object.prototype.hasOwnProperty.call(slots, w?.slot) ? slots[w.slot] : null;
-};
+// An account that meters several pools on the same durations (Antigravity:
+// its own Gemini models and third-party models, each on a 5h and a weekly
+// window) names each window's pool in `group`, its id in `id` and its meaning
+// in `label`; windows beyond the three slots come in `extraWindows`
+// (docs/collect-json-v1.md). Nothing here depends on which provider it is.
 
-// The tag drawn for a window: the report's duration tag, or the slot's own
-// short name where one is listed above.
-export const windowTag = (p, w) => slotName(p, w)?.tag ?? w.tag;
+// The tag drawn for a window: its pool and duration ("gem 5h") when it names
+// a pool, else the report's duration tag. A window of unknown length is
+// tagged by its id alone, which already names the pool.
+export function windowTag(p, w) {
+  if (!w.group || w.tag === w.group || w.tag === w.id) return w.tag;
+  return `${w.group} ${w.tag}`;
+}
 
-// What that short name stands for, shown on hover; null for a plain duration tag.
-export const windowHint = (p, w) => slotName(p, w)?.hint ?? null;
+// What a window is, shown on hover; null for a plain duration tag.
+export const windowHint = (p, w) => w.label || null;
+
+const byLength = (a, b) => (a.windowMinutes ?? Infinity) - (b.windowMinutes ?? Infinity);
+
+// Every window of an account in display order. Windows of one pool sit
+// together, shortest first, pools in the order they first appear; windows
+// without a pool keep the report's order. Single-pool accounts are unchanged.
+export function displayWindows(p) {
+  const all = [...(p.windows ?? []), ...(p.extraWindows ?? [])];
+  if (!all.some((w) => w.group)) return all;
+  const pools = new Map();
+  for (const w of all) {
+    const key = w.group ? `pool:${w.group}` : `slot:${pools.size}`;
+    pools.set(key, [...(pools.get(key) ?? []), w]);
+  }
+  return [...pools.values()].flatMap((ws) => (ws[0].group ? [...ws].sort(byLength) : ws));
+}
+
+// The compact view's windows: per pool only the one closest to empty (the
+// limit that binds first), so a multi-pool account stays one short line.
+export function compactWindows(p) {
+  const out = [];
+  const index = new Map();
+  for (const w of displayWindows(p)) {
+    if (!w.group) { out.push(w); continue; }
+    if (!index.has(w.group)) { index.set(w.group, out.length); out.push(w); continue; }
+    const i = index.get(w.group);
+    if (w.remainingPercent < out[i].remainingPercent) out[i] = w;
+  }
+  return out;
+}
+
+// Width of the full view's tag column: 24px fits "5h"/"30d"; longer pool
+// tags ("gem 5h") widen it for that account only, at ~7px a character.
+export const tagColumnWidth = (p, windows) =>
+  Math.max(24, ...windows.map((w) => Math.ceil(windowTag(p, w).length * 7)));
 
 // A bar's fill as a width; the report's fraction is clamped to 0-100%.
 export const fillWidth = (w) => `${Math.round(Math.max(0, Math.min(1, w.barFill)) * 1000) / 10}%`;
@@ -185,7 +215,7 @@ export function metaText(p, now, homeDir) {
   const stale = p.status === "stale";
   const parts = stale
     ? [`stale ~${p.staleMinutes}m ago`, sourceText(p.source, homeDir)]
-    : p.windows.length ? [sourceText(p.source, homeDir), `updated ${ago(p.fetchedAtMs, now)}`] : [sourceText(p.source, homeDir)];
+    : displayWindows(p).length ? [sourceText(p.source, homeDir), `updated ${ago(p.fetchedAtMs, now)}`] : [sourceText(p.source, homeDir)];
   return parts.join(" · ");
 }
 
